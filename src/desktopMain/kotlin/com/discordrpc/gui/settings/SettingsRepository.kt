@@ -3,6 +3,8 @@ package com.discordrpc.gui.settings
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * Handles loading and saving per-app RPC settings to a JSON file on disk.
@@ -38,6 +40,7 @@ class SettingsRepository {
     /**
      * Load all saved app settings from disk.
      */
+    @Synchronized
     fun loadAll(): Map<String, AppRpcSettings> {
         return try {
             if (!settingsFile.exists()) return emptyMap()
@@ -61,6 +64,7 @@ class SettingsRepository {
     /**
      * Save or update settings for a specific process.
      */
+    @Synchronized
     fun saveForProcess(settings: AppRpcSettings) {
         val allSettings = loadAll().toMutableMap()
         allSettings[settings.processName] = settings
@@ -70,6 +74,7 @@ class SettingsRepository {
     /**
      * Delete saved settings for a specific process.
      */
+    @Synchronized
     fun deleteForProcess(processName: String) {
         val allSettings = loadAll().toMutableMap()
         allSettings.remove(processName)
@@ -77,11 +82,13 @@ class SettingsRepository {
     }
 
     private fun writeAll(allSettings: Map<String, AppRpcSettings>) {
+        val content = json.encodeToString(allSettings.values.toList())
+        val temporary = Files.createTempFile(settingsFile.parentFile.toPath(), "app-settings-", ".json")
         try {
-            val content = json.encodeToString(allSettings.values.toList())
-            settingsFile.writeText(content)
-        } catch (t: Throwable) {
-            t.printStackTrace()
+            Files.writeString(temporary, content)
+            Files.move(temporary, settingsFile.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            Files.deleteIfExists(temporary)
         }
     }
 

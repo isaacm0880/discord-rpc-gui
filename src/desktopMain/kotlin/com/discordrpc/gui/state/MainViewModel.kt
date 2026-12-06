@@ -29,6 +29,14 @@ class MainViewModel(
     // Active RPC service — switches based on mode
     private var rpcService: DiscordRpcService = LocalRpcServiceImpl()
 
+    private var connectedApplicationId: String? = null
+
+    private fun AppState.rpcApplicationId(): String? = when (rpcMode) {
+        RpcMode.LOCAL -> applicationId.trim().ifBlank { "1045800378228281345" }
+        RpcMode.NATIVE_IPC -> applicationId.trim().ifBlank { "835460649798467584" }
+        RpcMode.GATEWAY -> null
+    }
+
     init {
         val globalSettings = settingsRepository.loadGlobalSettings()
         _state.value = AppState(
@@ -54,10 +62,13 @@ class MainViewModel(
 
     fun switchMode(mode: RpcMode) {
         coroutineScope.launch {
+            if (_state.value.isConnecting) return@launch
             // Disconnect current service if connected
             if (_state.value.isConnected) {
                 rpcService.disconnect()
             }
+
+            connectedApplicationId = null
 
             // Create new service for the selected mode
             rpcService = when (mode) {
@@ -83,28 +94,22 @@ class MainViewModel(
         coroutineScope.launch {
             val currentState = _state.value
 
-            // Validate credentials based on mode
-            val credential = when (currentState.rpcMode) {
-                RpcMode.LOCAL -> {
-                    // For local/arRPC, use applicationId if set, otherwise a default
-                    currentState.applicationId.ifBlank { "1045800378228281345" } // arRPC default
-                }
-                RpcMode.GATEWAY -> {
-                    if (currentState.token.isBlank()) {
-                        _state.update { it.copy(statusMessage = "Token is required for Gateway mode") }
-                        return@launch
-                    }
-                    currentState.token
-                }
-                RpcMode.NATIVE_IPC -> {
-                    // For Native IPC, use applicationId as the Discord Client ID
-                    currentState.applicationId.ifBlank { "835460649798467584" }
-                }
+            if (currentState.isConnecting) return@launch
+            currentState.configurationError?.let { error ->
+                _state.update { it.copy(statusMessage = error) }
+                return@launch
+            }
+            val applicationId = currentState.rpcApplicationId()
+            val credential = applicationId ?: currentState.token
+            if (credential.isBlank()) {
+                _state.update { it.copy(statusMessage = "Token is required for Gateway mode") }
+                return@launch
             }
 
-            _state.update { it.copy(isConnecting = true, statusMessage = "Connecting...") }
+            _state.update { it.copy(isConnecting = true, isConnected = false, statusMessage = "Connecting...") }
             try {
                 val success = rpcService.connect(credential)
+                connectedApplicationId = applicationId.takeIf { success }
                 _state.update {
                     it.copy(
                         isConnected = success,
@@ -127,7 +132,9 @@ class MainViewModel(
 
     fun disconnect() {
         coroutineScope.launch {
+            if (_state.value.isConnecting) return@launch
             rpcService.disconnect()
+            connectedApplicationId = null
             _state.update {
                 it.copy(isConnected = false, statusMessage = "Disconnected")
             }
@@ -136,9 +143,18 @@ class MainViewModel(
 
     fun updatePresence() {
         coroutineScope.launch {
-            if (_state.value.isConnected) {
+            val current = _state.value
+            if (current.isConnected) {
+                current.configurationError?.let { error ->
+                    _state.update { it.copy(statusMessage = error) }
+                    return@launch
+                }
+                if (current.rpcApplicationId() != connectedApplicationId) {
+                    connect()
+                    return@launch
+                }
                 try {
-                    rpcService.updatePresence(_state.value)
+                    rpcService.updatePresence(current)
                     _state.update { it.copy(statusMessage = "Presence updated") }
                 } catch (t: Throwable) {
                     _state.update { it.copy(statusMessage = "Update failed: ${t.message}") }
@@ -169,20 +185,24 @@ class MainViewModel(
      */
     fun selectProcess(process: ProcessInfo) {
         coroutineScope.launch {
+            if (_state.value.isSavingSettings) return@launch
             val saved = withContext(Dispatchers.IO) {
                 settingsRepository.getForProcess(process.name)
             }
 
+            if (_state.value.isSavingSettings) return@launch
             if (saved != null) {
                 // Existing config — load read-only
                 _state.update {
                     it.copy(
                         selectedProcess = process,
+                        settingsSaveError = null,
                         savedSettings = saved,
                         isNewProcess = false,
                         isEditingSettings = false,
                         activityName = saved.displayName.ifBlank { process.displayName },
                         activityType = saved.activityType,
+                        applicationId = saved.clientId,
                         details = saved.details,
                         state = saved.state,
                         largeImageKey = saved.largeImageKey,
@@ -207,11 +227,13 @@ class MainViewModel(
                 _state.update {
                     it.copy(
                         selectedProcess = process,
+                        settingsSaveError = null,
                         savedSettings = null,
                         isNewProcess = true,
                         isEditingSettings = true,
                         activityName = process.displayName,
                         activityType = 0,
+                        applicationId = "",
                         details = "",
                         state = "",
                         largeImageKey = "",
@@ -238,9 +260,12 @@ class MainViewModel(
     }
 
     fun clearProcessSelection() {
+        if (_state.value.isSavingSettings) return
         _state.update {
             it.copy(
                 selectedProcess = null,
+                settingsSaveError = null,
+                applicationId = "",
                 savedSettings = null,
                 isNewProcess = false,
                 isEditingSettings = false,
@@ -251,6 +276,7 @@ class MainViewModel(
 
     fun toggleEditSettings() {
         val current = _state.value
+        if (current.isSavingSettings) return
         if (current.isEditingSettings) {
             // Cancelling edit — revert to saved values
             val saved = current.savedSettings
@@ -258,8 +284,10 @@ class MainViewModel(
                 _state.update {
                     it.copy(
                         isEditingSettings = false,
+                        settingsSaveError = null,
                         activityName = saved.displayName.ifBlank { current.selectedProcess?.displayName ?: "" },
                         activityType = saved.activityType,
+                        applicationId = saved.clientId,
                         details = saved.details,
                         state = saved.state,
                         largeImageKey = saved.largeImageKey,
@@ -290,10 +318,12 @@ class MainViewModel(
     fun saveCurrentSettings() {
         val currentState = _state.value
         val process = currentState.selectedProcess ?: return
+        if (currentState.isSavingSettings || currentState.configurationError != null) return
 
         val settings = AppRpcSettings(
             processName = process.name,
             displayName = currentState.activityName,
+            clientId = currentState.applicationId.trim(),
             activityType = currentState.activityType,
             details = currentState.details,
             state = currentState.state,
@@ -314,12 +344,20 @@ class MainViewModel(
             buttonsEnabled = currentState.buttonsEnabled
         )
 
+        _state.update { it.copy(isSavingSettings = true, settingsSaveError = null) }
         coroutineScope.launch {
-            withContext(Dispatchers.IO) {
-                settingsRepository.saveForProcess(settings)
+            try {
+                withContext(Dispatchers.IO) {
+                    settingsRepository.saveForProcess(settings)
+                }
+            } catch (error: java.io.IOException) {
+                _state.update { it.copy(isSavingSettings = false, settingsSaveError = "Could not save settings: ${error.message}") }
+                return@launch
             }
             _state.update {
                 it.copy(
+                    isSavingSettings = false,
+                    applicationId = settings.clientId,
                     savedSettings = settings,
                     isNewProcess = false,
                     isEditingSettings = false,

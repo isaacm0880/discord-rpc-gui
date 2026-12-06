@@ -12,6 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -20,7 +21,7 @@ import com.discordrpc.gui.state.MainViewModel
 
 @Composable
 fun ConfigPane(state: AppState, viewModel: MainViewModel, modifier: Modifier = Modifier) {
-    val canEdit = state.isEditingSettings || state.isNewProcess
+    val canEdit = (state.isEditingSettings || state.isNewProcess) && !state.isSavingSettings
 
     Column(
         modifier = modifier
@@ -39,6 +40,13 @@ fun ConfigPane(state: AppState, viewModel: MainViewModel, modifier: Modifier = M
                 Text("Customize how you appear on Discord", fontSize = 14.sp, color = AppTheme.colors.textSecondary)
             }
             ConfigActionButtons(state, viewModel)
+        }
+
+        if (canEdit) {
+            val error = state.settingsSaveError ?: state.configurationError
+            if (error != null) {
+                Text(error, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+            }
         }
 
         // ── Masonry Grid ──
@@ -105,6 +113,7 @@ fun ConfigActionButtons(state: AppState, viewModel: MainViewModel) {
             if (!state.isNewProcess) {
                 PlushButton(
                     text = "Cancel",
+                    enabled = !state.isSavingSettings,
                     onClick = { viewModel.toggleEditSettings() },
                     bgColor = AppTheme.colors.surfaceContainerHighest,
                     textColor = AppTheme.colors.textPrimary,
@@ -113,6 +122,7 @@ fun ConfigActionButtons(state: AppState, viewModel: MainViewModel) {
             } else {
                 PlushButton(
                     text = "Discard",
+                    enabled = !state.isSavingSettings,
                     onClick = { viewModel.clearProcessSelection() },
                     bgColor = AppTheme.colors.surfaceContainerHighest,
                     textColor = AppTheme.colors.textPrimary,
@@ -122,8 +132,9 @@ fun ConfigActionButtons(state: AppState, viewModel: MainViewModel) {
 
             if (state.hasUnsavedChanges) {
                 PlushButton(
-                    text = "💾 Save Changes",
+                    text = if (state.isSavingSettings) "Saving…" else "💾 Save Changes",
                     onClick = { viewModel.saveCurrentSettings() },
+                    enabled = !state.isSavingSettings && state.configurationError == null,
                     bgColor = AppTheme.colors.primary,
                     textColor = AppTheme.colors.onPrimary,
                     borderColor = AppTheme.colors.primary
@@ -190,6 +201,7 @@ fun ActivityTypeButton(label: String, typeId: Int, state: AppState, enabled: Boo
 
 @Composable
 fun RpcFieldsCard(state: AppState, viewModel: MainViewModel, canEdit: Boolean) {
+    val uriHandler = LocalUriHandler.current
     PlushCard(accentColor = AppTheme.colors.secondaryContainer) {
         SectionHeader("📝", "Details & Images")
 
@@ -223,6 +235,22 @@ fun RpcFieldsCard(state: AppState, viewModel: MainViewModel, canEdit: Boolean) {
 
         HorizontalDivider(color = AppTheme.colors.outlineVariant, thickness = 1.dp, modifier = Modifier.padding(vertical = 12.dp))
 
+        OutlinedTextField(
+            value = state.applicationId,
+            onValueChange = { viewModel.updateField { s -> s.copy(applicationId = it) } },
+            label = { Text("Application ID (optional)") },
+            enabled = canEdit,
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            colors = plushTextFieldColors(),
+            shape = RoundedCornerShape(12.dp)
+        )
+        FieldHelp("Copy the Application ID from General Information. In the same application, open Rich Presence → Art Assets, upload your images, and enter their asset names below.")
+        TextButton(onClick = { uriHandler.openUri("https://discord.com/developers/applications") }) {
+            Text("Open Discord Developer Portal")
+        }
+        FieldHelp("The large image is the main artwork. The small image is the badge over it. Tooltip text appears when someone hovers over that image.")
+
         ImageConfigRow(
             label = "LARGE IMAGE",
             keyVal = state.largeImageKey,
@@ -239,17 +267,6 @@ fun RpcFieldsCard(state: AppState, viewModel: MainViewModel, canEdit: Boolean) {
             ttVal = state.smallImageText,
             ttOnChg = { viewModel.updateField { s -> s.copy(smallImageText = it) } },
             enabled = canEdit
-        )
-
-        OutlinedTextField(
-            value = state.applicationId,
-            onValueChange = { viewModel.updateField { s -> s.copy(applicationId = it) } },
-            label = { Text("Application ID (optional)") },
-            enabled = canEdit,
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            colors = plushTextFieldColors(),
-            shape = RoundedCornerShape(12.dp)
         )
     }
 }
@@ -279,7 +296,8 @@ fun ImageConfigRow(
             OutlinedTextField(
                 value = keyVal,
                 onValueChange = keyOnChg,
-                label = { Text("IMAGE KEY") },
+                label = { Text("Asset name") },
+                placeholder = { Text("e.g. cover-art") },
                 enabled = enabled,
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
@@ -289,7 +307,7 @@ fun ImageConfigRow(
             OutlinedTextField(
                 value = ttVal,
                 onValueChange = ttOnChg,
-                label = { Text("TOOLTIP TEXT") },
+                label = { Text("Hover text") },
                 enabled = enabled,
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
@@ -310,6 +328,7 @@ fun AdvancedCard(state: AppState, viewModel: MainViewModel, canEdit: Boolean) {
         // ── Timestamps Section ──
         ToggleSection(
             title = "⏱ Timestamps",
+            help = "Enter Unix timestamps in seconds. Start shows elapsed time. End shows a countdown. Leave either field blank to omit it.",
             enabled = state.timestampsEnabled,
             onToggle = { viewModel.updateField { s -> s.copy(timestampsEnabled = it) } },
             canEdit = canEdit
@@ -321,7 +340,7 @@ fun AdvancedCard(state: AppState, viewModel: MainViewModel, canEdit: Boolean) {
                         value = state.startTimestampStr,
                         onValueChange = { viewModel.updateField { s -> s.copy(startTimestampStr = it) } },
                         enabled = canEdit && state.timestampsEnabled,
-                        placeholder = { Text("0:00:00") },
+                        placeholder = { Text("Unix seconds") },
                         singleLine = true,
                         colors = plushTextFieldColors(),
                         shape = RoundedCornerShape(12.dp)
@@ -347,16 +366,17 @@ fun AdvancedCard(state: AppState, viewModel: MainViewModel, canEdit: Boolean) {
         // ── Party Secrets Section ──
         ToggleSection(
             title = "🔐 Party Secrets",
+            help = "Match and join secrets are session codes supplied by a game integration. This app cannot create or join game sessions.",
             enabled = state.partySecretsEnabled,
             onToggle = { viewModel.updateField { s -> s.copy(partySecretsEnabled = it) } },
-            canEdit = canEdit
+            canEdit = false
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = state.matchSecret,
                     onValueChange = { viewModel.updateField { s -> s.copy(matchSecret = it) } },
                     label = { Text("MATCH SECRET") },
-                    enabled = canEdit && state.partySecretsEnabled,
+                    enabled = false,
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     colors = plushTextFieldColors(),
@@ -366,7 +386,7 @@ fun AdvancedCard(state: AppState, viewModel: MainViewModel, canEdit: Boolean) {
                     value = state.joinSecret,
                     onValueChange = { viewModel.updateField { s -> s.copy(joinSecret = it) } },
                     label = { Text("JOIN SECRET") },
-                    enabled = canEdit && state.partySecretsEnabled,
+                    enabled = false,
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     colors = plushTextFieldColors(),
@@ -380,6 +400,7 @@ fun AdvancedCard(state: AppState, viewModel: MainViewModel, canEdit: Boolean) {
         // ── Action Buttons Section ──
         ToggleSection(
             title = "🔘 Action Buttons",
+            help = "Add up to two links with a label and URL. Save Changes, then select Update if connected. Check the buttons from another Discord account.",
             enabled = state.buttonsEnabled,
             onToggle = { viewModel.updateField { s -> s.copy(buttonsEnabled = it) } },
             canEdit = canEdit
@@ -451,6 +472,7 @@ fun AdvancedCard(state: AppState, viewModel: MainViewModel, canEdit: Boolean) {
 @Composable
 fun ToggleSection(
     title: String,
+    help: String,
     enabled: Boolean,
     onToggle: (Boolean) -> Unit,
     canEdit: Boolean,
@@ -480,6 +502,8 @@ fun ToggleSection(
             )
         }
 
+        FieldHelp(help)
+
         // Content is always rendered, but fields inside check `enabled` flag
         Box(modifier = Modifier.alpha(if (enabled) 1f else 0.4f)) {
             Column {
@@ -487,4 +511,9 @@ fun ToggleSection(
             }
         }
     }
+}
+
+@Composable
+private fun FieldHelp(text: String) {
+    Text(text, fontSize = 12.sp, color = AppTheme.colors.textSecondary)
 }

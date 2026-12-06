@@ -32,7 +32,7 @@ It works with the **official Discord client**, [**Vesktop**](https://github.com/
 | 🎨 **Theming** | 5 hand-crafted dark presets + fully custom hex colour with live preview |
 | 💾 **Settings persistence** | Per-app JSON profiles saved automatically, loaded on next selection |
 | 🃏 **Full RPC fields** | Name, type, details, state, large/small images, timestamps, party secrets, 2 buttons |
-| 📦 **Installable packages** | `.deb`, `.rpm` (Linux) and `.exe`/`.msi` (Windows) via Gradle packaging |
+| 📦 **Installable packages** | `.AppImage`, `.deb`, `.rpm` (Linux) and `.exe`/`.msi` (Windows) via Gradle packaging |
 
 ---
 
@@ -82,11 +82,11 @@ Switch themes at any time from the **🎨 Theme** picker in the header — the c
 | **Activity Type** | Playing · Streaming · Listening · Watching · Competing |
 | **Details** | First line of detail text |
 | **State** | Second line of detail text |
-| **Application ID** | Discord Dev Portal app ID for custom assets |
-| **Large / Small Image** | Image key + hover text for artwork |
-| **Timestamps** | Start and/or end epoch timestamps |
-| **Party Secrets** | Match, join, and spectate secrets |
-| **Buttons** | Up to 2 clickable buttons with labels and URLs |
+| **Application ID** | Saved per profile. Copy it from General Information in the Discord Developer Portal. |
+| **Large / Small Image** | Upload art under Rich Presence → Art Assets on the same Discord application. Enter its asset name and optional hover text. |
+| **Timestamps** | Start (elapsed time) and end (countdown) timestamps in Unix seconds. |
+| **Party Secrets** | Reserved for game integrations. This app does not create or join game sessions. |
+| **Buttons** | Up to two links with a label and HTTP(S) URL. View your presence from another Discord account to test them. |
 
 ---
 
@@ -121,11 +121,26 @@ cd discord-rpc-gui
 ./gradlew run
 ```
 
-Or use the convenience script (adjust `JAVA_HOME` in `run.sh` first):
+On Linux, launch the local build with:
 
 ```bash
 ./run.sh
 ```
+
+The first launch builds a local app bundle with JDK 21. Later launches reuse that bundle and skip Gradle. Run `./run.sh --rebuild` after editing the source or pulling an update.
+
+### Run or build the Linux AppImage
+
+The x86-64 AppImage bundles Java and the native Discord IPC sidecar. Download the AppImage artifact from a successful **Build Linux (Production)** run in GitHub Actions, extract the artifact ZIP, and launch the file:
+
+```bash
+chmod +x DiscordRPCGUI-x86_64.AppImage
+./DiscordRPCGUI-x86_64.AppImage
+```
+
+On systems without FUSE, run `./DiscordRPCGUI-x86_64.AppImage --appimage-extract-and-run`.
+
+To build it locally on x86-64 Linux with JDK 21 and curl, run `./build-appimage.sh`. The output is `build/appimage/DiscordRPCGUI-x86_64.AppImage`.
 
 ### Build an installer
 

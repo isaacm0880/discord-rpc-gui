@@ -47,7 +47,7 @@ class GatewayRpcServiceImpl : DiscordRpcService {
             state = state.state.ifBlank { null },
             timestamps = buildTimestamps(state),
             assets = buildAssets(state),
-            applicationId = state.applicationId.ifBlank { null },
+            applicationId = state.applicationId.trim().ifBlank { null },
             buttons = buildButtons(state),
             metadata = buildMetadata(state)
         )
@@ -76,7 +76,7 @@ class GatewayRpcServiceImpl : DiscordRpcService {
         val start = state.startTimestamp
         val end = state.endTimestamp
         return if (start != null || end != null) {
-            GatewayTimestamps(start = start, end = end)
+            GatewayTimestamps(start = start?.times(1000), end = end?.times(1000))
         } else null
     }
 
