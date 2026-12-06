@@ -3,6 +3,7 @@ package com.discordrpc.gui.state
 import com.discordrpc.gui.process.ProcessInfo
 import com.discordrpc.gui.rpc.RpcMode
 import com.discordrpc.gui.settings.AppRpcSettings
+import java.net.URI
 
 data class AppState(
     // Connection
@@ -23,6 +24,8 @@ data class AppState(
     val isNewProcess: Boolean = false,
     val processSearchQuery: String = "",
     val isEditingSettings: Boolean = false,
+    val isSavingSettings: Boolean = false,
+    val settingsSaveError: String? = null,
     val isLoadingProcesses: Boolean = false,
 
     // Activity fields
@@ -53,10 +56,38 @@ data class AppState(
     val partySecretsEnabled: Boolean = false,
     val buttonsEnabled: Boolean = false
 ) {
-    val startTimestamp: Long? get() = startTimestampStr.toLongOrNull()
-    val endTimestamp: Long? get() = endTimestampStr.toLongOrNull()
+    val startTimestamp: Long? get() = startTimestampStr.trim().toLongOrNull()
+    val endTimestamp: Long? get() = endTimestampStr.trim().toLongOrNull()
     val partySize: Int? get() = partySizeStr.toIntOrNull()
     val partyMax: Int? get() = partyMaxStr.toIntOrNull()
+
+    val configurationError: String?
+        get() {
+            if (applicationId.isNotBlank() && !applicationId.trim().matches(Regex("[0-9]{17,20}"))) {
+                return "Enter the numeric Application ID from the Discord Developer Portal."
+            }
+            if (timestampsEnabled) {
+                if (startTimestampStr.isNotBlank() && (startTimestamp ?: 0L) !in 1L..9_999_999_999L ||
+                    endTimestampStr.isNotBlank() && (endTimestamp ?: 0L) !in 1L..9_999_999_999L
+                ) {
+                    return "Enter timestamps in Unix seconds, or leave the fields blank."
+                }
+            }
+            if (buttonsEnabled) {
+                val buttons = listOf(button1Label to button1Url, button2Label to button2Url)
+                for ((index, button) in buttons.withIndex()) {
+                    val (label, url) = button
+                    if (label.isBlank() && url.isBlank()) continue
+                    val uri = runCatching { URI(url) }.getOrNull()
+                    if (label.isBlank() || label.length > 32 || url.length > 512 ||
+                        uri?.scheme?.lowercase() !in listOf("https", "http") || uri?.host.isNullOrBlank()
+                    ) {
+                        return "Button ${index + 1} needs a label (1–32 characters) and an HTTP or HTTPS URL (up to 512 characters)."
+                    }
+                }
+            }
+            return null
+        }
 
     val filteredProcesses: List<ProcessInfo>
         get() = if (processSearchQuery.isBlank()) {
@@ -77,6 +108,7 @@ data class AppState(
             val saved = savedSettings ?: return true // new process = always unsaved
             return activityName != (saved.displayName.ifBlank { selectedProcess?.displayName ?: "" }) ||
                     activityType != saved.activityType ||
+                    applicationId != saved.clientId ||
                     details != saved.details ||
                     state != saved.state ||
                     largeImageKey != saved.largeImageKey ||

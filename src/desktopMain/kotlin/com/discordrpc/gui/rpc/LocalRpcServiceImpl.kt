@@ -217,10 +217,10 @@ class LocalRpcServiceImpl : DiscordRpcService {
             put("type", state.activityType)
             if (state.details.isNotBlank()) put("details", state.details)
             if (state.state.isNotBlank()) put("state", state.state)
-            if (state.applicationId.isNotBlank()) put("application_id", state.applicationId)
+            if (state.applicationId.isNotBlank()) put("application_id", state.applicationId.trim())
 
-            val startTs = state.startTimestamp
-            val endTs = state.endTimestamp
+            val startTs = state.startTimestamp.takeIf { state.timestampsEnabled }
+            val endTs = state.endTimestamp.takeIf { state.timestampsEnabled }
             if (startTs != null || endTs != null) {
                 put("timestamps", buildJsonObject {
                     startTs?.let { put("start", it) }

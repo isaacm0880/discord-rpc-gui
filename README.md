@@ -82,11 +82,11 @@ Switch themes at any time from the **🎨 Theme** picker in the header — the c
 | **Activity Type** | Playing · Streaming · Listening · Watching · Competing |
 | **Details** | First line of detail text |
 | **State** | Second line of detail text |
-| **Application ID** | Discord Dev Portal app ID for custom assets |
-| **Large / Small Image** | Image key + hover text for artwork |
-| **Timestamps** | Start and/or end epoch timestamps |
-| **Party Secrets** | Match, join, and spectate secrets |
-| **Buttons** | Up to 2 clickable buttons with labels and URLs |
+| **Application ID** | Saved per profile. Copy it from General Information in the Discord Developer Portal. |
+| **Large / Small Image** | Upload art under Rich Presence → Art Assets on the same Discord application. Enter its asset name and optional hover text. |
+| **Timestamps** | Start (elapsed time) and end (countdown) timestamps in Unix seconds. |
+| **Party Secrets** | Reserved for game integrations. This app does not create or join game sessions. |
+| **Buttons** | Up to two links with a label and HTTP(S) URL. View your presence from another Discord account to test them. |
 
 ---
 
