@@ -15,6 +15,8 @@ import java.awt.MenuItem
 import java.awt.PopupMenu
 import java.awt.SystemTray
 import java.awt.TrayIcon
+import java.awt.event.MouseAdapter
+import java.awt.event.MouseEvent
 import javax.imageio.ImageIO
 
 @Composable
@@ -41,6 +43,11 @@ internal fun DesktopTray(
                 TrayIcon(ImageIO.read(resource), "Discord RPC GUI").apply {
                     isImageAutoSize = true
                     addActionListener { show() }
+                    addMouseListener(object : MouseAdapter() {
+                        override fun mouseReleased(event: MouseEvent) {
+                            if (event.button == MouseEvent.BUTTON1 && !event.isPopupTrigger) show()
+                        }
+                    })
                     popupMenu = PopupMenu().apply {
                         add(MenuItem("Show Discord RPC GUI").apply { addActionListener { show() } })
                         add(closeToTray.apply {

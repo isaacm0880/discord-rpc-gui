@@ -2,7 +2,6 @@ package com.discordrpc.gui
 
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
@@ -44,21 +43,19 @@ fun main() = application {
         if (state.closeToTray && trayAvailable) windowVisible = false else quit()
     }
 
+    val windowState = rememberWindowState(size = DpSize(w.dp, h.dp))
+    if (!windowVisible) return@application
+
     Window(
         onCloseRequest = closeWindow,
-        visible = windowVisible,
         title = "Discord RPC GUI",
-        state = rememberWindowState(size = DpSize(w.dp, h.dp)),
+        state = windowState,
         transparent = true,
         undecorated = true,
         icon = painterResource("logo.png")
     ) {
         window.minimumSize = java.awt.Dimension(w, h)
-        LaunchedEffect(windowVisible) {
-            if (windowVisible) window.toFront()
-        }
-        
-        
+
         val colors = when (state.activeThemeId) {
             "PlushAmber" -> com.discordrpc.gui.theme.ThemeEngine.PlushAmber
             "ObsidianViolet" -> com.discordrpc.gui.theme.ThemeEngine.ObsidianViolet
