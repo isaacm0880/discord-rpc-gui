@@ -7,10 +7,17 @@ import com.discordrpc.gui.rpc.GatewayRpcServiceImpl
 import com.discordrpc.gui.rpc.LocalRpcServiceImpl
 import com.discordrpc.gui.rpc.NativeIpcRpcServiceImpl
 import com.discordrpc.gui.rpc.RpcMode
+import com.discordrpc.gui.settings.AppGlobalSettings
 import com.discordrpc.gui.settings.AppRpcSettings
 import com.discordrpc.gui.settings.SettingsRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,28 +28,41 @@ import kotlinx.coroutines.withContext
 class MainViewModel(
     private val processDetector: ProcessDetector = ProcessDetector.create(),
     private val settingsRepository: SettingsRepository = SettingsRepository(),
-    private val coroutineScope: CoroutineScope = CoroutineScope(Dispatchers.Main)
+    private val coroutineScope: CoroutineScope = CoroutineScope(Dispatchers.Main),
+    private val createRpcService: (RpcMode) -> DiscordRpcService = { mode ->
+        when (mode) {
+            RpcMode.LOCAL -> LocalRpcServiceImpl()
+            RpcMode.GATEWAY -> GatewayRpcServiceImpl()
+            RpcMode.NATIVE_IPC -> NativeIpcRpcServiceImpl()
+        }
+    }
 ) {
-    private val _state = MutableStateFlow(AppState())
+    private val _state = MutableStateFlow(settingsRepository.loadGlobalSettings().let { settings ->
+        AppState(
+            rpcMode = RpcMode.entries.firstOrNull { it.name == settings.connectionMethod } ?: RpcMode.LOCAL,
+            activeThemeId = settings.themeId,
+            customThemeHex = settings.customThemeHex,
+            closeToTray = settings.closeToTray,
+            autoSwitchProfiles = settings.autoSwitchProfiles
+        )
+    })
     val state: StateFlow<AppState> = _state.asStateFlow()
 
     // Active RPC service — switches based on mode
-    private var rpcService: DiscordRpcService = LocalRpcServiceImpl()
+    private var rpcService = createRpcService(_state.value.rpcMode)
 
     private var connectedApplicationId: String? = null
+    private val connectionLock = Mutex()
+    private var connectJob: Job? = null
+    private var autoSwitchJob: Job? = null
+    private var autoActivity: AppState? = null
+    private val globalSettingsLock = Mutex()
+
 
     private fun AppState.rpcApplicationId(): String? = when (rpcMode) {
         RpcMode.LOCAL -> applicationId.trim().ifBlank { "1045800378228281345" }
         RpcMode.NATIVE_IPC -> applicationId.trim().ifBlank { "835460649798467584" }
         RpcMode.GATEWAY -> null
-    }
-
-    init {
-        val globalSettings = settingsRepository.loadGlobalSettings()
-        _state.value = AppState(
-            activeThemeId = globalSettings.themeId,
-            customThemeHex = globalSettings.customThemeHex
-        )
     }
 
     fun updateField(updater: (AppState) -> AppState) {
@@ -51,116 +71,188 @@ class MainViewModel(
 
     fun changeTheme(themeId: String, customHex: String = "") {
         _state.update { it.copy(activeThemeId = themeId, customThemeHex = customHex) }
-        coroutineScope.launch(Dispatchers.IO) {
-            settingsRepository.saveGlobalSettings(
-                com.discordrpc.gui.settings.AppGlobalSettings(themeId = themeId, customThemeHex = customHex)
-            )
-        }
+        savePreferences()
     }
 
-    // ── Mode Switching ──
+    fun setCloseToTray(enabled: Boolean) {
+        _state.update { it.copy(closeToTray = enabled) }
+        savePreferences()
+    }
+
+    fun setAutoSwitchProfiles(enabled: Boolean) {
+        val wasConnected = _state.value.isConnected || _state.value.isConnecting
+        stopAutoSwitch()
+        _state.update { it.copy(autoSwitchProfiles = enabled) }
+        savePreferences()
+        if (wasConnected) connect()
+        else if (!enabled) _state.update { it.copy(statusMessage = "Disconnected") }
+    }
+
+    private fun savePreferences() {
+        coroutineScope.launch {
+            globalSettingsLock.withLock {
+                val current = _state.value
+                withContext(Dispatchers.IO) {
+                    settingsRepository.saveGlobalSettings(
+                        AppGlobalSettings(
+                            themeId = current.activeThemeId,
+                            customThemeHex = current.customThemeHex,
+                            closeToTray = current.closeToTray,
+                            autoSwitchProfiles = current.autoSwitchProfiles,
+                            connectionMethod = current.rpcMode.name
+                        )
+                    )
+                }
+            }
+        }
+    }
 
     fun switchMode(mode: RpcMode) {
+        stopAutoSwitch()
         coroutineScope.launch {
-            if (_state.value.isConnecting) return@launch
-            // Disconnect current service if connected
-            if (_state.value.isConnected) {
-                rpcService.disconnect()
-            }
-
-            connectedApplicationId = null
-
-            // Create new service for the selected mode
-            rpcService = when (mode) {
-                RpcMode.LOCAL -> LocalRpcServiceImpl()
-                RpcMode.GATEWAY -> GatewayRpcServiceImpl()
-                RpcMode.NATIVE_IPC -> NativeIpcRpcServiceImpl()
-            }
-
-            _state.update {
-                it.copy(
-                    rpcMode = mode,
-                    isConnected = false,
-                    isConnecting = false,
-                    statusMessage = "Mode: ${mode.label} — Disconnected"
-                )
+            connectionLock.withLock {
+                closeConnection()
+                rpcService = createRpcService(mode)
+                _state.update { it.copy(rpcMode = mode, statusMessage = "Mode: ${mode.label}") }
+                savePreferences()
             }
         }
     }
-
-    // ── Connection ──
 
     fun connect() {
-        coroutineScope.launch {
-            val currentState = _state.value
-
-            if (currentState.isConnecting) return@launch
-            currentState.configurationError?.let { error ->
-                _state.update { it.copy(statusMessage = error) }
-                return@launch
-            }
-            val applicationId = currentState.rpcApplicationId()
-            val credential = applicationId ?: currentState.token
-            if (credential.isBlank()) {
-                _state.update { it.copy(statusMessage = "Token is required for Gateway mode") }
-                return@launch
-            }
-
-            _state.update { it.copy(isConnecting = true, isConnected = false, statusMessage = "Connecting...") }
-            try {
-                val success = rpcService.connect(credential)
-                connectedApplicationId = applicationId.takeIf { success }
-                _state.update {
-                    it.copy(
-                        isConnected = success,
-                        isConnecting = false,
-                        statusMessage = if (success) "Connected via ${currentState.rpcMode.label}" else "Connection failed"
-                    )
-                }
-                if (success) updatePresence()
-            } catch (t: Throwable) {
-                _state.update {
-                    it.copy(
-                        isConnected = false,
-                        isConnecting = false,
-                        statusMessage = "Error: ${t.message}"
-                    )
-                }
-            }
+        if (_state.value.autoSwitchProfiles) {
+            startAutoSwitch()
+            return
+        }
+        if (connectJob?.isActive == true) return
+        connectJob = coroutineScope.launch {
+            connectionLock.withLock { publish(_state.value) }
         }
     }
 
-    fun disconnect() {
+    fun disconnect(onComplete: () -> Unit = {}) {
+        connectJob?.cancel()
+        stopAutoSwitch()
         coroutineScope.launch {
-            if (_state.value.isConnecting) return@launch
-            rpcService.disconnect()
-            connectedApplicationId = null
-            _state.update {
-                it.copy(isConnected = false, statusMessage = "Disconnected")
+            try {
+                connectionLock.withLock { closeConnection() }
+            } finally {
+                globalSettingsLock.withLock { onComplete() }
             }
         }
     }
 
     fun updatePresence() {
+        if (_state.value.autoSwitchProfiles) return
         coroutineScope.launch {
-            val current = _state.value
-            if (current.isConnected) {
-                current.configurationError?.let { error ->
-                    _state.update { it.copy(statusMessage = error) }
-                    return@launch
-                }
-                if (current.rpcApplicationId() != connectedApplicationId) {
-                    connect()
-                    return@launch
-                }
-                try {
-                    rpcService.updatePresence(current)
-                    _state.update { it.copy(statusMessage = "Presence updated") }
-                } catch (t: Throwable) {
-                    _state.update { it.copy(statusMessage = "Update failed: ${t.message}") }
-                }
+            connectionLock.withLock {
+                if (_state.value.isConnected) publish(_state.value)
             }
         }
+    }
+
+    private suspend fun closeConnection() {
+        try {
+            withContext(Dispatchers.IO) { rpcService.disconnect() }
+        } finally {
+            connectedApplicationId = null
+            _state.update { it.copy(isConnected = false, isConnecting = false, statusMessage = "Disconnected") }
+        }
+    }
+
+    private suspend fun publish(activity: AppState): Boolean {
+        val applicationId = activity.rpcApplicationId()
+        val credential = applicationId ?: activity.token
+        val error = activity.configurationError
+            ?: "Token is required for Gateway mode".takeIf { credential.isBlank() }
+        if (error != null) {
+            _state.update { it.copy(statusMessage = error) }
+            return false
+        }
+
+        try {
+            if (!rpcService.isConnected || connectedApplicationId != applicationId) {
+                _state.update { it.copy(isConnecting = true, isConnected = false, statusMessage = "Connecting…") }
+                val connected = withContext(Dispatchers.IO) { rpcService.connect(credential) }
+                connectedApplicationId = applicationId.takeIf { connected }
+                _state.update {
+                    it.copy(isConnecting = false, isConnected = connected,
+                        statusMessage = if (connected) "Connected" else "Connection failed")
+                }
+                if (!connected) return false
+            }
+            withContext(Dispatchers.IO) { rpcService.updatePresence(activity) }
+            val connected = rpcService.isConnected
+            _state.update {
+                it.copy(isConnected = connected, isConnecting = false,
+                    statusMessage = if (connected) "Presence updated" else "Connection lost")
+            }
+            return connected
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            _state.update {
+                it.copy(isConnecting = false, isConnected = rpcService.isConnected,
+                    statusMessage = "Presence failed: ${error.message}")
+            }
+            return false
+        }
+    }
+
+    private fun startAutoSwitch() {
+        if (autoSwitchJob?.isActive == true) return
+        _state.update { it.copy(autoSwitchArmed = true) }
+        autoSwitchJob = coroutineScope.launch {
+            while (isActive) {
+                val (processes, profiles) = withContext(Dispatchers.IO) {
+                    processDetector.listProcesses() to settingsRepository.loadAll()
+                }
+                val retryDelay = connectionLock.withLock {
+                    val current = _state.value
+                    val matches = processes.filter { it.name in profiles }
+                    val process = matches.firstOrNull { it.name == autoActivity?.selectedProcess?.name }
+                        ?: matches.firstOrNull { it.name == current.selectedProcess?.name }
+                        ?: matches.maxByOrNull { it.pid }
+                    val profile = process?.let { profiles[it.name] }
+                    if (process == null || profile == null) {
+                        if (rpcService.isConnected || current.isConnected || current.isConnecting) closeConnection()
+                        autoActivity = null
+                        _state.update {
+                            it.copy(activeAutoProfile = null, statusMessage = "Waiting for a saved app")
+                        }
+                        3_000L
+                    } else if (autoActivity?.savedSettings != profile || !rpcService.isConnected) {
+                        val activity = current.withProfile(process, profile)
+                        val published = publish(activity)
+                        autoActivity = activity.takeIf { published }
+                        if (!published && rpcService.isConnected) {
+                            val failure = _state.value.statusMessage
+                            closeConnection()
+                            _state.update { it.copy(statusMessage = failure) }
+                        }
+                        _state.update {
+                            val editor = if (published && !it.isEditingSettings && !it.isSavingSettings) {
+                                it.withProfile(process, profile)
+                            } else {
+                                it
+                            }
+                            editor.copy(activeAutoProfile = activity.activityName.takeIf { published })
+                        }
+                        if (published) 3_000L else 10_000L
+                    } else {
+                        3_000L
+                    }
+                }
+                delay(retryDelay)
+            }
+        }
+    }
+
+    private fun stopAutoSwitch() {
+        autoSwitchJob?.cancel()
+        autoSwitchJob = null
+        autoActivity = null
+        _state.update { it.copy(autoSwitchArmed = false, activeAutoProfile = null) }
     }
 
     // ── Process Detection ──
@@ -193,35 +285,7 @@ class MainViewModel(
             if (_state.value.isSavingSettings) return@launch
             if (saved != null) {
                 // Existing config — load read-only
-                _state.update {
-                    it.copy(
-                        selectedProcess = process,
-                        settingsSaveError = null,
-                        savedSettings = saved,
-                        isNewProcess = false,
-                        isEditingSettings = false,
-                        activityName = saved.displayName.ifBlank { process.displayName },
-                        activityType = saved.activityType,
-                        applicationId = saved.clientId,
-                        details = saved.details,
-                        state = saved.state,
-                        largeImageKey = saved.largeImageKey,
-                        largeImageText = saved.largeImageText,
-                        smallImageKey = saved.smallImageKey,
-                        smallImageText = saved.smallImageText,
-                        startTimestampStr = saved.startTimestamp,
-                        endTimestampStr = saved.endTimestamp,
-                        matchSecret = saved.matchSecret,
-                        joinSecret = saved.joinSecret,
-                        button1Label = saved.button1Label,
-                        button1Url = saved.button1Url,
-                        button2Label = saved.button2Label,
-                        button2Url = saved.button2Url,
-                        timestampsEnabled = saved.timestampsEnabled,
-                        partySecretsEnabled = saved.partySecretsEnabled,
-                        buttonsEnabled = saved.buttonsEnabled
-                    )
-                }
+                _state.update { it.withProfile(process, saved) }
             } else {
                 // New process — editable blank slate
                 _state.update {
@@ -274,6 +338,34 @@ class MainViewModel(
         }
     }
 
+    private fun AppState.withProfile(process: ProcessInfo, saved: AppRpcSettings): AppState = copy(
+        selectedProcess = process,
+        settingsSaveError = null,
+        savedSettings = saved,
+        isNewProcess = false,
+        isEditingSettings = false,
+        activityName = saved.displayName.ifBlank { process.displayName },
+        activityType = saved.activityType,
+        applicationId = saved.clientId,
+        details = saved.details,
+        state = saved.state,
+        largeImageKey = saved.largeImageKey,
+        largeImageText = saved.largeImageText,
+        smallImageKey = saved.smallImageKey,
+        smallImageText = saved.smallImageText,
+        startTimestampStr = saved.startTimestamp,
+        endTimestampStr = saved.endTimestamp,
+        matchSecret = saved.matchSecret,
+        joinSecret = saved.joinSecret,
+        button1Label = saved.button1Label,
+        button1Url = saved.button1Url,
+        button2Label = saved.button2Label,
+        button2Url = saved.button2Url,
+        timestampsEnabled = saved.timestampsEnabled,
+        partySecretsEnabled = saved.partySecretsEnabled,
+        buttonsEnabled = saved.buttonsEnabled
+    )
+
     fun toggleEditSettings() {
         val current = _state.value
         if (current.isSavingSettings) return
@@ -281,31 +373,8 @@ class MainViewModel(
             // Cancelling edit — revert to saved values
             val saved = current.savedSettings
             if (saved != null) {
-                _state.update {
-                    it.copy(
-                        isEditingSettings = false,
-                        settingsSaveError = null,
-                        activityName = saved.displayName.ifBlank { current.selectedProcess?.displayName ?: "" },
-                        activityType = saved.activityType,
-                        applicationId = saved.clientId,
-                        details = saved.details,
-                        state = saved.state,
-                        largeImageKey = saved.largeImageKey,
-                        largeImageText = saved.largeImageText,
-                        smallImageKey = saved.smallImageKey,
-                        smallImageText = saved.smallImageText,
-                        startTimestampStr = saved.startTimestamp,
-                        endTimestampStr = saved.endTimestamp,
-                        matchSecret = saved.matchSecret,
-                        joinSecret = saved.joinSecret,
-                        button1Label = saved.button1Label,
-                        button1Url = saved.button1Url,
-                        button2Label = saved.button2Label,
-                        button2Url = saved.button2Url,
-                        timestampsEnabled = saved.timestampsEnabled,
-                        partySecretsEnabled = saved.partySecretsEnabled,
-                        buttonsEnabled = saved.buttonsEnabled
-                    )
+                current.selectedProcess?.let { process ->
+                    _state.update { it.withProfile(process, saved) }
                 }
             } else {
                 _state.update { it.copy(isEditingSettings = false) }

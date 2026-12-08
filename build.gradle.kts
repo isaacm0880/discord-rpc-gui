@@ -8,6 +8,21 @@ plugins {
 group = "com.discordrpc.gui"
 version = "1.0-SNAPSHOT"
 
+val linuxTrayResources = layout.buildDirectory.dir("generated/linuxTray")
+val linuxTraySource = layout.projectDirectory.file("src/desktopMain/native/desktop_tray.c")
+val compileLinuxTray = tasks.register<Exec>("compileLinuxTray") {
+    val binary = linuxTrayResources.map { it.file("bin/linux/desktop_tray") }
+    inputs.file(linuxTraySource)
+    outputs.file(binary)
+    doFirst {
+        binary.get().asFile.parentFile.mkdirs()
+        commandLine(
+            "bash", "-c", """cc -O2 -Wall -Wextra -Wno-unused-parameter "$1" -o "$2" $(pkg-config --cflags --libs gio-2.0)""",
+            "build-linux-tray", linuxTraySource.asFile.absolutePath, binary.get().asFile.absolutePath
+        )
+    }
+}
+
 kotlin {
     jvmToolchain(21)
 
@@ -15,6 +30,9 @@ kotlin {
 
     sourceSets {
         val desktopMain by getting {
+            if (System.getProperty("os.name").startsWith("Linux")) {
+                resources.srcDir(files(linuxTrayResources).builtBy(compileLinuxTray))
+            }
             dependencies {
                 implementation(compose.desktop.currentOs)
                 @Suppress("DEPRECATION")

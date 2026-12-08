@@ -2,38 +2,108 @@ package com.discordrpc.gui
 
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
-import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import androidx.compose.ui.unit.DpSize
 import com.discordrpc.gui.state.MainViewModel
+import com.discordrpc.gui.rpc.RpcMode
 import com.discordrpc.gui.ui.AppTheme
 import com.discordrpc.gui.ui.MainScreen
 
 import androidx.compose.ui.res.painterResource
+import java.io.IOException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
-fun main() = application {
+fun main() {
+    val activation = try {
+        WindowActivation.acquire() ?: return
+    } catch (error: IOException) {
+        System.err.println("Window activation unavailable: ${error.message}")
+        null
+    }
+
+    activation.use { launchApp(it) }
+}
+
+private fun launchApp(activation: WindowActivation?) = application {
     val screenSize = java.awt.Toolkit.getDefaultToolkit().screenSize
     val ratio = if (screenSize.width <= 1920) 0.8 else 0.6
     val w = (screenSize.width * ratio).toInt()
     val h = (screenSize.height * ratio).toInt()
     
+    val viewModel = remember { MainViewModel() }
+    val state by viewModel.state.collectAsState()
+    var windowVisible by remember { mutableStateOf(true) }
+    var quitting by remember { mutableStateOf(false) }
+    var restoreRequest by remember { mutableIntStateOf(0) }
+    val showWindow = {
+        if (!quitting) {
+            windowVisible = true
+            restoreRequest++
+        }
+    }
+    LaunchedEffect(activation) {
+        if (activation == null) return@LaunchedEffect
+        while (isActive) {
+            try {
+                if (activation.consumeRequest()) showWindow()
+            } catch (error: IOException) {
+                System.err.println("Window activation stopped: ${error.message}")
+                break
+            }
+            delay(350)
+        }
+    }
+    val quit = {
+        if (!quitting) {
+            quitting = true
+            viewModel.disconnect(::exitApplication)
+        }
+    }
+    val trayAvailable = DesktopTray(
+        state = state,
+        onShow = showWindow,
+        onCloseToTray = viewModel::setCloseToTray,
+        onToggleConnection = {
+            val current = viewModel.state.value
+            when {
+                current.isConnected || current.isConnecting || current.autoSwitchArmed -> viewModel.disconnect()
+                current.rpcMode == RpcMode.GATEWAY && current.token.isBlank() -> showWindow()
+                else -> viewModel.connect()
+            }
+        },
+        onQuit = quit
+    )
+    val closeWindow = {
+        if (state.closeToTray && trayAvailable) windowVisible = false else quit()
+    }
+
+    val windowState = rememberWindowState(size = DpSize(w.dp, h.dp))
+    if (!windowVisible) return@application
+
     Window(
-        onCloseRequest = ::exitApplication,
+        onCloseRequest = closeWindow,
         title = "Discord RPC GUI",
-        state = rememberWindowState(size = DpSize(w.dp, h.dp)),
+        state = windowState,
         transparent = true,
         undecorated = true,
         icon = painterResource("logo.png")
     ) {
         window.minimumSize = java.awt.Dimension(w, h)
-        
-        val viewModel = remember { MainViewModel() }
-        val state by viewModel.state.collectAsState()
-        
+        LaunchedEffect(restoreRequest) {
+            window.extendedState = window.extendedState and java.awt.Frame.ICONIFIED.inv()
+            window.toFront()
+            window.requestFocus()
+        }
+
         val colors = when (state.activeThemeId) {
             "PlushAmber" -> com.discordrpc.gui.theme.ThemeEngine.PlushAmber
             "ObsidianViolet" -> com.discordrpc.gui.theme.ThemeEngine.ObsidianViolet
@@ -53,7 +123,7 @@ fun main() = application {
         }
 
         AppTheme(colors = colors) {
-            MainScreen(viewModel, onClose = ::exitApplication)
+            MainScreen(viewModel, onClose = closeWindow)
         }
     }
 }

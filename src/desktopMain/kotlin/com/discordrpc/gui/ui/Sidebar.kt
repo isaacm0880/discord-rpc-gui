@@ -65,7 +65,7 @@ fun ConnectionCard(state: AppState, viewModel: MainViewModel) {
                             if (isActive) AppTheme.colors.primary.copy(alpha = 0.15f)
                             else Color.Transparent
                         )
-                        .clickable(enabled = !state.isConnected) { viewModel.switchMode(mode) }
+                        .clickable(enabled = !state.isConnected && !state.autoSwitchArmed && !state.isConnecting) { viewModel.switchMode(mode) }
                         .padding(vertical = 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -101,7 +101,7 @@ fun ConnectionCard(state: AppState, viewModel: MainViewModel) {
                     value = state.token,
                     onValueChange = { viewModel.updateField { s -> s.copy(token = it) } },
                     label = { Text("Discord Token") },
-                    enabled = !state.isConnected && !state.isConnecting,
+                    enabled = !state.isConnected && !state.isConnecting && !state.autoSwitchArmed,
                     modifier = Modifier.weight(1f),
                     singleLine = true,
                     visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
@@ -118,7 +118,26 @@ fun ConnectionCard(state: AppState, viewModel: MainViewModel) {
         }
 
         // ── Connect / Disconnect buttons ──
-        if (state.isConnected) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Auto-switch profiles", color = AppTheme.colors.textPrimary, modifier = Modifier.weight(1f))
+            Switch(checked = state.autoSwitchProfiles, onCheckedChange = viewModel::setAutoSwitchProfiles)
+        }
+
+        if (state.autoSwitchArmed) {
+            Text(
+                state.activeAutoProfile?.let { "Active profile: $it" } ?: state.statusMessage,
+                color = AppTheme.colors.textSecondary
+            )
+            PlushButton(
+                text = "Stop auto-switching",
+                onClick = { viewModel.disconnect() },
+                modifier = Modifier.fillMaxWidth()
+            )
+        } else if (state.isConnected) {
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxWidth()) {
                 Box(modifier = Modifier.weight(1f)) {
                     PlushButton(
@@ -148,7 +167,11 @@ fun ConnectionCard(state: AppState, viewModel: MainViewModel) {
                 RpcMode.NATIVE_IPC -> !state.isConnecting
             }
             PlushButton(
-                text = if (state.isConnecting) "Connecting..." else "⏻ Connect",
+                text = when {
+                    state.isConnecting -> "Connecting…"
+                    state.autoSwitchProfiles -> "Start auto-switching"
+                    else -> "⏻ Connect"
+                },
                 onClick = { viewModel.connect() },
                 enabled = canConnect,
                 bgColor = AppTheme.colors.primary,
