@@ -17,6 +17,11 @@ data class AppState(
     val activeThemeId: String = "PlushAmber",
     val customThemeHex: String = "",
 
+    val closeToTray: Boolean = true,
+    val autoSwitchProfiles: Boolean = false,
+    val autoSwitchArmed: Boolean = false,
+    val activeAutoProfile: String? = null,
+
     // Process selection
     val runningProcesses: List<ProcessInfo> = emptyList(),
     val selectedProcess: ProcessInfo? = null,

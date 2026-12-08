@@ -2,10 +2,12 @@ package com.discordrpc.gui
 
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
-import androidx.compose.ui.window.WindowState
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import androidx.compose.ui.unit.DpSize
@@ -21,8 +23,30 @@ fun main() = application {
     val w = (screenSize.width * ratio).toInt()
     val h = (screenSize.height * ratio).toInt()
     
+    val viewModel = remember { MainViewModel() }
+    val state by viewModel.state.collectAsState()
+    var windowVisible by remember { mutableStateOf(true) }
+    var quitting by remember { mutableStateOf(false) }
+    val quit = {
+        if (!quitting) {
+            quitting = true
+            viewModel.disconnect(::exitApplication)
+        }
+    }
+    val trayAvailable = DesktopTray(
+        state = state,
+        onShow = { windowVisible = true },
+        onCloseToTray = viewModel::setCloseToTray,
+        onDisconnect = { viewModel.disconnect() },
+        onQuit = quit
+    )
+    val closeWindow = {
+        if (state.closeToTray && trayAvailable) windowVisible = false else quit()
+    }
+
     Window(
-        onCloseRequest = ::exitApplication,
+        onCloseRequest = closeWindow,
+        visible = windowVisible,
         title = "Discord RPC GUI",
         state = rememberWindowState(size = DpSize(w.dp, h.dp)),
         transparent = true,
@@ -30,9 +54,10 @@ fun main() = application {
         icon = painterResource("logo.png")
     ) {
         window.minimumSize = java.awt.Dimension(w, h)
+        LaunchedEffect(windowVisible) {
+            if (windowVisible) window.toFront()
+        }
         
-        val viewModel = remember { MainViewModel() }
-        val state by viewModel.state.collectAsState()
         
         val colors = when (state.activeThemeId) {
             "PlushAmber" -> com.discordrpc.gui.theme.ThemeEngine.PlushAmber
@@ -53,7 +78,7 @@ fun main() = application {
         }
 
         AppTheme(colors = colors) {
-            MainScreen(viewModel, onClose = ::exitApplication)
+            MainScreen(viewModel, onClose = closeWindow)
         }
     }
 }

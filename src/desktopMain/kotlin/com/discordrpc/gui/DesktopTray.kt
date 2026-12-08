@@ -1,0 +1,77 @@
+package com.discordrpc.gui
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import com.discordrpc.gui.state.AppState
+import java.awt.AWTException
+import java.awt.CheckboxMenuItem
+import java.awt.MenuItem
+import java.awt.PopupMenu
+import java.awt.SystemTray
+import java.awt.TrayIcon
+import javax.imageio.ImageIO
+
+@Composable
+internal fun DesktopTray(
+    state: AppState,
+    onShow: () -> Unit,
+    onCloseToTray: (Boolean) -> Unit,
+    onDisconnect: () -> Unit,
+    onQuit: () -> Unit
+): Boolean {
+    val show by rememberUpdatedState(onShow)
+    val changeCloseToTray by rememberUpdatedState(onCloseToTray)
+    val disconnect by rememberUpdatedState(onDisconnect)
+    val quit by rememberUpdatedState(onQuit)
+    var tray by remember { mutableStateOf<TrayIcon?>(null) }
+    val closeToTray = remember { CheckboxMenuItem("Close to tray") }
+    val stopPresence = remember { MenuItem("Disconnect") }
+
+    DisposableEffect(Unit) {
+        val systemTray = if (SystemTray.isSupported()) SystemTray.getSystemTray() else null
+        val icon = systemTray?.let {
+            val image = AppState::class.java.getResource("/logo.png")
+            image?.let { resource ->
+                TrayIcon(ImageIO.read(resource), "Discord RPC GUI").apply {
+                    isImageAutoSize = true
+                    addActionListener { show() }
+                    popupMenu = PopupMenu().apply {
+                        add(MenuItem("Show Discord RPC GUI").apply { addActionListener { show() } })
+                        add(closeToTray.apply {
+                            addItemListener { changeCloseToTray(this.state) }
+                        })
+                        add(stopPresence.apply { addActionListener { disconnect() } })
+                        addSeparator()
+                        add(MenuItem("Quit").apply { addActionListener { quit() } })
+                    }
+                }
+            }
+        }
+
+        if (systemTray != null && icon != null) {
+            try {
+                systemTray.add(icon)
+                tray = icon
+            } catch (error: AWTException) {
+                System.err.println("System tray unavailable: ${error.message}")
+            }
+        }
+        onDispose {
+            if (tray != null) systemTray?.remove(icon)
+        }
+    }
+
+    SideEffect {
+        closeToTray.state = state.closeToTray
+        stopPresence.isEnabled = state.isConnected || state.isConnecting || state.autoSwitchArmed
+        tray?.toolTip = state.activeAutoProfile?.let { "Discord RPC GUI — $it" } ?: "Discord RPC GUI"
+    }
+
+    return tray != null
+}

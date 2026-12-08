@@ -57,6 +57,12 @@ Uses a bundled Python sidecar (`pypresence_sidecar`) that talks to Discord's **n
 
 ---
 
+## System tray and automatic profiles
+
+- Closing the window keeps Discord RPC GUI running if the desktop provides a system tray. Use the tray icon to reopen the window, disconnect, or quit. Uncheck **Close to tray** in its menu to exit when closing the window.
+- To switch presence automatically, save profiles for the apps you want to track. Enable **Auto-switch profiles** in the sidebar and select **Start auto-switching**. It checks for matching processes every few seconds and keeps the active profile while its app is running.
+- When no saved app is running, the app disconnects the presence and waits. Use **Stop auto-switching** or **Disconnect** in the tray menu to stop monitoring. The profile editor stays on the app you selected.
+
 ## 🎨 Themes
 
 Five carefully hand-crafted dark themes, plus a **custom hex colour** option that auto-generates a full palette using HSL colour theory (complementary + analogous hues):
