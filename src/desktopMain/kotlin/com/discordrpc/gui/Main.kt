@@ -2,6 +2,8 @@ package com.discordrpc.gui
 
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
@@ -15,8 +17,22 @@ import com.discordrpc.gui.ui.AppTheme
 import com.discordrpc.gui.ui.MainScreen
 
 import androidx.compose.ui.res.painterResource
+import java.io.IOException
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
-fun main() = application {
+fun main() {
+    val activation = try {
+        WindowActivation.acquire() ?: return
+    } catch (error: IOException) {
+        System.err.println("Window activation unavailable: ${error.message}")
+        null
+    }
+
+    activation.use { launchApp(it) }
+}
+
+private fun launchApp(activation: WindowActivation?) = application {
     val screenSize = java.awt.Toolkit.getDefaultToolkit().screenSize
     val ratio = if (screenSize.width <= 1920) 0.8 else 0.6
     val w = (screenSize.width * ratio).toInt()
@@ -26,6 +42,25 @@ fun main() = application {
     val state by viewModel.state.collectAsState()
     var windowVisible by remember { mutableStateOf(true) }
     var quitting by remember { mutableStateOf(false) }
+    var restoreRequest by remember { mutableIntStateOf(0) }
+    val showWindow = {
+        if (!quitting) {
+            windowVisible = true
+            restoreRequest++
+        }
+    }
+    LaunchedEffect(activation) {
+        if (activation == null) return@LaunchedEffect
+        while (isActive) {
+            try {
+                if (activation.consumeRequest()) showWindow()
+            } catch (error: IOException) {
+                System.err.println("Window activation stopped: ${error.message}")
+                break
+            }
+            delay(350)
+        }
+    }
     val quit = {
         if (!quitting) {
             quitting = true
@@ -34,7 +69,7 @@ fun main() = application {
     }
     val trayAvailable = DesktopTray(
         state = state,
-        onShow = { windowVisible = true },
+        onShow = showWindow,
         onCloseToTray = viewModel::setCloseToTray,
         onDisconnect = { viewModel.disconnect() },
         onQuit = quit
@@ -55,6 +90,11 @@ fun main() = application {
         icon = painterResource("logo.png")
     ) {
         window.minimumSize = java.awt.Dimension(w, h)
+        LaunchedEffect(restoreRequest) {
+            window.extendedState = window.extendedState and java.awt.Frame.ICONIFIED.inv()
+            window.toFront()
+            window.requestFocus()
+        }
 
         val colors = when (state.activeThemeId) {
             "PlushAmber" -> com.discordrpc.gui.theme.ThemeEngine.PlushAmber
