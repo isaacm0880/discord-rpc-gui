@@ -27,6 +27,24 @@ internal fun DesktopTray(
     onDisconnect: () -> Unit,
     onQuit: () -> Unit
 ): Boolean {
+    if (System.getProperty("os.name").startsWith("Linux")) {
+        when (LinuxTray(onShow, { onCloseToTray(!state.closeToTray) }, onDisconnect, onQuit)) {
+            true -> return true
+            null -> return false
+            false -> Unit
+        }
+    }
+    return AwtTray(state, onShow, onCloseToTray, onDisconnect, onQuit)
+}
+
+@Composable
+private fun AwtTray(
+    state: AppState,
+    onShow: () -> Unit,
+    onCloseToTray: (Boolean) -> Unit,
+    onDisconnect: () -> Unit,
+    onQuit: () -> Unit
+): Boolean {
     val show by rememberUpdatedState(onShow)
     val changeCloseToTray by rememberUpdatedState(onCloseToTray)
     val disconnect by rememberUpdatedState(onDisconnect)

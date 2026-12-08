@@ -231,7 +231,12 @@ class MainViewModel(
                             _state.update { it.copy(statusMessage = failure) }
                         }
                         _state.update {
-                            it.copy(activeAutoProfile = activity.activityName.takeIf { published })
+                            val editor = if (published && !it.isEditingSettings && !it.isSavingSettings) {
+                                it.withProfile(process, profile)
+                            } else {
+                                it
+                            }
+                            editor.copy(activeAutoProfile = activity.activityName.takeIf { published })
                         }
                         if (published) 3_000L else 10_000L
                     } else {

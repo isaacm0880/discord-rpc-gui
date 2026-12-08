@@ -133,7 +133,7 @@ On Linux, launch the local build with:
 ./run.sh
 ```
 
-The first launch builds a local app bundle with JDK 21. Later launches reuse that bundle and skip Gradle. Run `./run.sh --rebuild` after editing the source or pulling an update.
+The first launch builds a local app bundle with JDK 21, a C compiler, pkg-config, and GLib development headers. Later launches reuse that bundle and skip Gradle. Run `./run.sh --rebuild` after editing the source or pulling an update.
 
 ### Run or build the Linux AppImage
 
@@ -146,7 +146,7 @@ chmod +x DiscordRPCGUI-x86_64.AppImage
 
 On systems without FUSE, run `./DiscordRPCGUI-x86_64.AppImage --appimage-extract-and-run`.
 
-To build it locally on x86-64 Linux with JDK 21 and curl, run `./build-appimage.sh`. The output is `build/appimage/DiscordRPCGUI-x86_64.AppImage`.
+To build it locally on x86-64 Linux with the build dependencies above and curl, run `./build-appimage.sh`. The output is `build/appimage/DiscordRPCGUI-x86_64.AppImage`.
 
 ### Build an installer
 
