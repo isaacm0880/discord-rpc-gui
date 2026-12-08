@@ -2,6 +2,7 @@ package com.discordrpc.gui
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,15 +21,28 @@ import kotlinx.coroutines.withContext
 /** Null while the tray host is registering, false if the desktop has no native tray host. */
 @Composable
 internal fun LinuxTray(
+    connectionActive: Boolean,
     onShow: () -> Unit,
     onToggleCloseToTray: () -> Unit,
-    onDisconnect: () -> Unit,
+    onToggleConnection: () -> Unit,
     onQuit: () -> Unit
 ): Boolean? {
     var available by remember { mutableStateOf<Boolean?>(null) }
     val actions by rememberUpdatedState(
-        mapOf("show" to onShow, "toggle" to onToggleCloseToTray, "disconnect" to onDisconnect, "quit" to onQuit)
+        mapOf("show" to onShow, "toggle" to onToggleCloseToTray, "connection" to onToggleConnection, "quit" to onQuit)
     )
+    var helper by remember { mutableStateOf<Process?>(null) }
+    LaunchedEffect(helper, connectionActive) {
+        val process = helper ?: return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            try {
+                process.outputStream.write(if (connectionActive) 49 else 48)
+                process.outputStream.flush()
+            } catch (error: IOException) {
+                System.err.println("Could not update the Linux tray menu: ${error.message}")
+            }
+        }
+    }
     val scope = rememberCoroutineScope()
     DisposableEffect(Unit) {
         val directory = try {
@@ -60,6 +74,7 @@ internal fun LinuxTray(
         } catch (error: IOException) {
             null
         }
+        helper = process
         if (process == null) available = false
         val job = process?.let {
             scope.launch {

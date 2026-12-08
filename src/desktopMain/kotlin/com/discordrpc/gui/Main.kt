@@ -13,6 +13,7 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import androidx.compose.ui.unit.DpSize
 import com.discordrpc.gui.state.MainViewModel
+import com.discordrpc.gui.rpc.RpcMode
 import com.discordrpc.gui.ui.AppTheme
 import com.discordrpc.gui.ui.MainScreen
 
@@ -71,7 +72,14 @@ private fun launchApp(activation: WindowActivation?) = application {
         state = state,
         onShow = showWindow,
         onCloseToTray = viewModel::setCloseToTray,
-        onDisconnect = { viewModel.disconnect() },
+        onToggleConnection = {
+            val current = viewModel.state.value
+            when {
+                current.isConnected || current.isConnecting || current.autoSwitchArmed -> viewModel.disconnect()
+                current.rpcMode == RpcMode.GATEWAY && current.token.isBlank() -> showWindow()
+                else -> viewModel.connect()
+            }
+        },
         onQuit = quit
     )
     val closeWindow = {

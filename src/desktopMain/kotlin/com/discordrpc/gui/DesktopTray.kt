@@ -24,17 +24,18 @@ internal fun DesktopTray(
     state: AppState,
     onShow: () -> Unit,
     onCloseToTray: (Boolean) -> Unit,
-    onDisconnect: () -> Unit,
+    onToggleConnection: () -> Unit,
     onQuit: () -> Unit
 ): Boolean {
+    val connectionActive = state.isConnected || state.isConnecting || state.autoSwitchArmed
     if (System.getProperty("os.name").startsWith("Linux")) {
-        when (LinuxTray(onShow, { onCloseToTray(!state.closeToTray) }, onDisconnect, onQuit)) {
+        when (LinuxTray(connectionActive, onShow, { onCloseToTray(!state.closeToTray) }, onToggleConnection, onQuit)) {
             true -> return true
             null -> return false
             false -> Unit
         }
     }
-    return AwtTray(state, onShow, onCloseToTray, onDisconnect, onQuit)
+    return AwtTray(state, onShow, onCloseToTray, onToggleConnection, onQuit)
 }
 
 @Composable
@@ -42,16 +43,16 @@ private fun AwtTray(
     state: AppState,
     onShow: () -> Unit,
     onCloseToTray: (Boolean) -> Unit,
-    onDisconnect: () -> Unit,
+    onToggleConnection: () -> Unit,
     onQuit: () -> Unit
 ): Boolean {
     val show by rememberUpdatedState(onShow)
     val changeCloseToTray by rememberUpdatedState(onCloseToTray)
-    val disconnect by rememberUpdatedState(onDisconnect)
+    val toggleConnection by rememberUpdatedState(onToggleConnection)
     val quit by rememberUpdatedState(onQuit)
     var tray by remember { mutableStateOf<TrayIcon?>(null) }
     val closeToTray = remember { CheckboxMenuItem("Close to tray") }
-    val stopPresence = remember { MenuItem("Disconnect") }
+    val connectionItem = remember { MenuItem("Connect") }
 
     DisposableEffect(Unit) {
         val systemTray = if (SystemTray.isSupported()) SystemTray.getSystemTray() else null
@@ -71,7 +72,7 @@ private fun AwtTray(
                         add(closeToTray.apply {
                             addItemListener { changeCloseToTray(this.state) }
                         })
-                        add(stopPresence.apply { addActionListener { disconnect() } })
+                        add(connectionItem.apply { addActionListener { toggleConnection() } })
                         addSeparator()
                         add(MenuItem("Quit").apply { addActionListener { quit() } })
                     }
@@ -94,7 +95,7 @@ private fun AwtTray(
 
     SideEffect {
         closeToTray.state = state.closeToTray
-        stopPresence.isEnabled = state.isConnected || state.isConnecting || state.autoSwitchArmed
+        connectionItem.label = if (state.isConnected || state.isConnecting || state.autoSwitchArmed) "Disconnect" else "Connect"
         tray?.toolTip = state.activeAutoProfile?.let { "Discord RPC GUI — $it" } ?: "Discord RPC GUI"
     }
 

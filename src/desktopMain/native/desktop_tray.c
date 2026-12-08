@@ -6,9 +6,16 @@
 static const char watcher[] = "org.kde.StatusNotifierWatcher";
 static const char object_path[] = "/StatusNotifierItem";
 static const char menu_path[] = "/Menu";
-static const char *labels[] = {"", "Show Discord RPC GUI", "Disconnect", "Toggle close to tray", "Quit"};
-static const char *actions[] = {"", "show", "disconnect", "toggle", "quit"};
+static const char *labels[] = {"", "Show Discord RPC GUI", "Connect", "Toggle close to tray", "Quit"};
+static const char *actions[] = {"", "show", "connection", "toggle", "quit"};
 static GVariant *icon;
+static gboolean connection_active;
+static guint revision = 1;
+
+typedef struct {
+    GMainLoop *loop;
+    GDBusConnection *bus;
+} TrayContext;
 
 static const char xml[] =
     "<node><interface name='org.kde.StatusNotifierItem'>"
@@ -18,6 +25,7 @@ static const char xml[] =
     "<property name='Status' type='s' access='read'/>"
     "<property name='IconName' type='s' access='read'/>"
     "<property name='IconPixmap' type='a(iiay)' access='read'/>"
+    "<property name='ToolTip' type='(sa(iiay)ss)' access='read'/>"
     "<property name='ItemIsMenu' type='b' access='read'/>"
     "<property name='Menu' type='o' access='read'/>"
     "<method name='Activate'><arg type='i'/><arg type='i'/></method>"
@@ -28,6 +36,7 @@ static const char xml[] =
     "<property name='TextDirection' type='s' access='read'/>"
     "<property name='Status' type='s' access='read'/>"
     "<property name='IconThemePath' type='as' access='read'/>"
+    "<signal name='LayoutUpdated'><arg type='u'/><arg type='i'/></signal>"
     "<method name='GetLayout'><arg type='i'/><arg type='i'/><arg type='as'/>"
     "<arg type='u' direction='out'/><arg type='(ia{sv}av)' direction='out'/></method>"
     "<method name='GetGroupProperties'><arg type='ai'/><arg type='as'/>"
@@ -50,7 +59,7 @@ static GVariant *item_properties(int id) {
     GVariantBuilder props;
     g_variant_builder_init(&props, G_VARIANT_TYPE_VARDICT);
     if (valid_item(id)) {
-        g_variant_builder_add(&props, "{sv}", "label", g_variant_new_string(labels[id]));
+        g_variant_builder_add(&props, "{sv}", "label", g_variant_new_string(id == 2 && connection_active ? "Disconnect" : labels[id]));
     } else if (id == 0) {
         g_variant_builder_add(&props, "{sv}", "children-display", g_variant_new_string("submenu"));
     }
@@ -86,7 +95,7 @@ static void method_call(GDBusConnection *bus, const char *sender, const char *pa
         int id, depth;
         g_variant_get_child(args, 0, "i", &id);
         g_variant_get_child(args, 1, "i", &depth);
-        result = g_variant_new("(u@(ia{sv}av))", 1u, item_layout(id, depth));
+        result = g_variant_new("(u@(ia{sv}av))", revision, item_layout(id, depth));
     } else if (g_str_equal(method, "GetGroupProperties")) {
         g_autoptr(GVariant) ids = g_variant_get_child_value(args, 0);
         GVariantBuilder properties;
@@ -126,13 +135,32 @@ static GVariant *get_property(GDBusConnection *bus, const char *sender, const ch
     if (g_str_equal(name, "Status")) return g_variant_new_string("Active");
     if (g_str_equal(name, "IconName")) return g_variant_new_string("");
     if (g_str_equal(name, "IconPixmap")) return g_variant_ref(icon);
+    if (g_str_equal(name, "ToolTip")) {
+        return g_variant_new("(s@a(iiay)ss)", "", g_variant_ref(icon), "Discord RPC GUI", "Discord Rich Presence");
+    }
     if (g_str_equal(name, "ItemIsMenu")) return g_variant_new_boolean(FALSE);
     return g_variant_new_object_path(menu_path);
 }
 
-static gboolean parent_closed(gint fd, GIOCondition condition, gpointer data) {
-    g_main_loop_quit(data);
-    return G_SOURCE_REMOVE;
+static gboolean handle_parent(gint fd, GIOCondition condition, gpointer data) {
+    TrayContext *context = data;
+    if (condition & (G_IO_HUP | G_IO_ERR)) {
+        g_main_loop_quit(context->loop);
+        return G_SOURCE_REMOVE;
+    }
+    char updates[64];
+    ssize_t count = read(fd, updates, sizeof updates);
+    if (count <= 0) {
+        g_main_loop_quit(context->loop);
+        return G_SOURCE_REMOVE;
+    }
+    gboolean active = updates[count - 1] == '1';
+    if (active != connection_active) {
+        connection_active = active;
+        g_dbus_connection_emit_signal(context->bus, NULL, menu_path, "com.canonical.dbusmenu",
+            "LayoutUpdated", g_variant_new("(ui)", ++revision, 0), NULL);
+    }
+    return G_SOURCE_CONTINUE;
 }
 
 static void registered(GObject *source, GAsyncResult *result, gpointer data) {
@@ -166,7 +194,8 @@ int main(int argc, char **argv) {
     g_autoptr(GMainLoop) loop = g_main_loop_new(NULL, FALSE);
     g_dbus_connection_call(bus, watcher, "/StatusNotifierWatcher", watcher, "RegisterStatusNotifierItem",
         g_variant_new("(s)", object_path), NULL, G_DBUS_CALL_FLAGS_NONE, 2500, NULL, registered, loop);
-    g_unix_fd_add(STDIN_FILENO, G_IO_HUP | G_IO_ERR, parent_closed, loop);
+    TrayContext context = {.loop = loop, .bus = bus};
+    g_unix_fd_add(STDIN_FILENO, G_IO_IN | G_IO_HUP | G_IO_ERR, handle_parent, &context);
     g_main_loop_run(loop);
     g_variant_unref(icon);
     return 0;

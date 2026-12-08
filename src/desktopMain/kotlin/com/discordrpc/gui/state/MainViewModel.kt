@@ -37,11 +37,19 @@ class MainViewModel(
         }
     }
 ) {
-    private val _state = MutableStateFlow(AppState())
+    private val _state = MutableStateFlow(settingsRepository.loadGlobalSettings().let { settings ->
+        AppState(
+            rpcMode = RpcMode.entries.firstOrNull { it.name == settings.connectionMethod } ?: RpcMode.LOCAL,
+            activeThemeId = settings.themeId,
+            customThemeHex = settings.customThemeHex,
+            closeToTray = settings.closeToTray,
+            autoSwitchProfiles = settings.autoSwitchProfiles
+        )
+    })
     val state: StateFlow<AppState> = _state.asStateFlow()
 
     // Active RPC service — switches based on mode
-    private var rpcService = createRpcService(RpcMode.LOCAL)
+    private var rpcService = createRpcService(_state.value.rpcMode)
 
     private var connectedApplicationId: String? = null
     private val connectionLock = Mutex()
@@ -55,16 +63,6 @@ class MainViewModel(
         RpcMode.LOCAL -> applicationId.trim().ifBlank { "1045800378228281345" }
         RpcMode.NATIVE_IPC -> applicationId.trim().ifBlank { "835460649798467584" }
         RpcMode.GATEWAY -> null
-    }
-
-    init {
-        val globalSettings = settingsRepository.loadGlobalSettings()
-        _state.value = AppState(
-            activeThemeId = globalSettings.themeId,
-            customThemeHex = globalSettings.customThemeHex,
-            closeToTray = globalSettings.closeToTray,
-            autoSwitchProfiles = globalSettings.autoSwitchProfiles
-        )
     }
 
     fun updateField(updater: (AppState) -> AppState) {
@@ -100,7 +98,8 @@ class MainViewModel(
                             themeId = current.activeThemeId,
                             customThemeHex = current.customThemeHex,
                             closeToTray = current.closeToTray,
-                            autoSwitchProfiles = current.autoSwitchProfiles
+                            autoSwitchProfiles = current.autoSwitchProfiles,
+                            connectionMethod = current.rpcMode.name
                         )
                     )
                 }
@@ -115,6 +114,7 @@ class MainViewModel(
                 closeConnection()
                 rpcService = createRpcService(mode)
                 _state.update { it.copy(rpcMode = mode, statusMessage = "Mode: ${mode.label}") }
+                savePreferences()
             }
         }
     }
