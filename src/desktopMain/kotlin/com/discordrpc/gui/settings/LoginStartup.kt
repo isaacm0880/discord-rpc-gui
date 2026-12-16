@@ -33,7 +33,7 @@ internal object LoginStartup {
                 [Desktop Entry]
                 Type=Application
                 Name=Discord RPC GUI
-                Exec="$quoted" --autostart
+                Exec=/usr/bin/env "$quoted" --autostart
                 Terminal=false
             """.trimIndent() + "\n")
             Files.move(temporary, entry, StandardCopyOption.REPLACE_EXISTING)
