@@ -19,6 +19,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.discordrpc.gui.rpc.RpcMode
+import com.discordrpc.gui.settings.LoginStartup
 import com.discordrpc.gui.state.AppState
 import com.discordrpc.gui.state.MainViewModel
 
@@ -125,6 +126,18 @@ fun ConnectionCard(state: AppState, viewModel: MainViewModel) {
         ) {
             Text("Auto-switch profiles", color = AppTheme.colors.textPrimary, modifier = Modifier.weight(1f))
             Switch(checked = state.autoSwitchProfiles, onCheckedChange = viewModel::setAutoSwitchProfiles)
+        }
+
+        if (LoginStartup.supported) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Start at login", color = AppTheme.colors.textPrimary, modifier = Modifier.weight(1f))
+                Switch(checked = state.startOnLogin, onCheckedChange = viewModel::setStartOnLogin)
+            }
+            state.startupSettingError?.let { Text(it, color = AppTheme.colors.textSecondary) }
         }
 
         if (state.autoSwitchArmed) {

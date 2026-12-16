@@ -10,6 +10,8 @@ import com.discordrpc.gui.rpc.RpcMode
 import com.discordrpc.gui.settings.AppGlobalSettings
 import com.discordrpc.gui.settings.AppRpcSettings
 import com.discordrpc.gui.settings.SettingsRepository
+import com.discordrpc.gui.settings.LoginStartup
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,12 +39,15 @@ class MainViewModel(
         }
     }
 ) {
-    private val _state = MutableStateFlow(settingsRepository.loadGlobalSettings().let { settings ->
+    private val initialSettings = settingsRepository.loadGlobalSettings()
+    private var lastProfileName = initialSettings.lastProfileName
+    private val _state = MutableStateFlow(initialSettings.let { settings ->
         AppState(
             rpcMode = RpcMode.entries.firstOrNull { it.name == settings.connectionMethod } ?: RpcMode.LOCAL,
             activeThemeId = settings.themeId,
             customThemeHex = settings.customThemeHex,
             closeToTray = settings.closeToTray,
+            startOnLogin = LoginStartup.enabled,
             autoSwitchProfiles = settings.autoSwitchProfiles
         )
     })
@@ -74,6 +79,47 @@ class MainViewModel(
         savePreferences()
     }
 
+    fun setStartOnLogin(enabled: Boolean) {
+        try {
+            LoginStartup.setEnabled(enabled)
+            _state.update { it.copy(startOnLogin = enabled, startupSettingError = null) }
+        } catch (error: IOException) {
+            _state.update { it.copy(startupSettingError = error.message ?: "Could not update login startup.") }
+        }
+    }
+
+    fun connectAtLogin() {
+        if (connectJob?.isActive == true) return
+        connectJob = coroutineScope.launch {
+            val profileName = lastProfileName
+            val profile = withContext(Dispatchers.IO) {
+                profileName?.let(settingsRepository::getForProcess)
+            }
+            if (profile != null && _state.value.selectedProcess == null) {
+                val process = ProcessInfo(0, profile.processName, null)
+                _state.update { it.withProfile(process, profile) }
+            }
+            if (_state.value.rpcMode == RpcMode.GATEWAY && _state.value.token.isBlank()) {
+                _state.update { it.copy(statusMessage = "Open the app to enter the Gateway token") }
+                return@launch
+            }
+            if (_state.value.autoSwitchProfiles) {
+                startAutoSwitch()
+                return@launch
+            }
+
+            // Discord may also be starting as part of the desktop session.
+            repeat(6) { attempt ->
+                val connected = connectionLock.withLock { publish(_state.value) }
+                if (connected || _state.value.configurationError != null) return@launch
+                if (attempt < 5) {
+                    _state.update { it.copy(isConnecting = true, statusMessage = "Waiting for Discord…") }
+                    delay(10_000)
+                }
+            }
+        }
+    }
+
     fun setCloseToTray(enabled: Boolean) {
         _state.update { it.copy(closeToTray = enabled) }
         savePreferences()
@@ -92,6 +138,7 @@ class MainViewModel(
         coroutineScope.launch {
             globalSettingsLock.withLock {
                 val current = _state.value
+                val profileName = lastProfileName
                 withContext(Dispatchers.IO) {
                     settingsRepository.saveGlobalSettings(
                         AppGlobalSettings(
@@ -99,7 +146,8 @@ class MainViewModel(
                             customThemeHex = current.customThemeHex,
                             closeToTray = current.closeToTray,
                             autoSwitchProfiles = current.autoSwitchProfiles,
-                            connectionMethod = current.rpcMode.name
+                            connectionMethod = current.rpcMode.name,
+                            lastProfileName = profileName
                         )
                     )
                 }
@@ -108,6 +156,7 @@ class MainViewModel(
     }
 
     fun switchMode(mode: RpcMode) {
+        connectJob?.cancel()
         stopAutoSwitch()
         coroutineScope.launch {
             connectionLock.withLock {
@@ -286,6 +335,7 @@ class MainViewModel(
             if (saved != null) {
                 // Existing config — load read-only
                 _state.update { it.withProfile(process, saved) }
+                rememberProfile(process.name)
             } else {
                 // New process — editable blank slate
                 _state.update {
@@ -323,8 +373,15 @@ class MainViewModel(
         }
     }
 
+    private fun rememberProfile(name: String?) {
+        if (lastProfileName == name) return
+        lastProfileName = name
+        savePreferences()
+    }
+
     fun clearProcessSelection() {
         if (_state.value.isSavingSettings) return
+        rememberProfile(null)
         _state.update {
             it.copy(
                 selectedProcess = null,
@@ -423,6 +480,7 @@ class MainViewModel(
                 _state.update { it.copy(isSavingSettings = false, settingsSaveError = "Could not save settings: ${error.message}") }
                 return@launch
             }
+            rememberProfile(process.name)
             _state.update {
                 it.copy(
                     isSavingSettings = false,
