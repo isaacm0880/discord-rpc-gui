@@ -16,7 +16,7 @@ internal class WindowActivation private constructor(
     override fun close() = channel.close()
 
     companion object {
-        fun acquire(): WindowActivation? {
+        fun acquire(restoreExisting: Boolean = true): WindowActivation? {
             val runtimePath = System.getenv("XDG_RUNTIME_DIR")?.takeIf { it.isNotBlank() }
                 ?: System.getenv("LOCALAPPDATA")?.takeIf { it.isNotBlank() }
                 ?: System.getProperty("user.home")
@@ -28,7 +28,7 @@ internal class WindowActivation private constructor(
             try {
                 ownsLock = channel.tryLock() != null
                 if (ownsLock) return WindowActivation(channel, request)
-                Files.write(request, byteArrayOf())
+                if (restoreExisting) Files.write(request, byteArrayOf())
                 return null
             } finally {
                 if (!ownsLock) channel.close()

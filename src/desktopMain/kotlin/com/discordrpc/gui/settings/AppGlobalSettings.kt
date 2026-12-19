@@ -8,5 +8,6 @@ data class AppGlobalSettings(
     val customThemeHex: String = "",
     val closeToTray: Boolean = true,
     val autoSwitchProfiles: Boolean = false,
-    val connectionMethod: String = "LOCAL"
+    val connectionMethod: String = "LOCAL",
+    val lastProfileName: String? = null
 )

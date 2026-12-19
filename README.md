@@ -59,6 +59,7 @@ Uses a bundled Python sidecar (`pypresence_sidecar`) that talks to Discord's **n
 
 ## System tray and automatic profiles
 
+- On Linux, enable **Start at login** in the sidebar to launch in the tray and connect when you sign in. The app uses your last saved profile or starts monitoring if **Auto-switch profiles** is enabled. Gateway mode needs the token entered after each launch. If you move or rename the AppImage, turn the setting off and on again from its new location.
 - Closing the window keeps Discord RPC GUI running if the desktop provides a system tray. Use the tray icon to reopen the window, disconnect, or quit. Uncheck **Close to tray** in its menu to exit when closing the window.
 - To switch presence automatically, save profiles for the apps you want to track. Enable **Auto-switch profiles** in the sidebar and select **Start auto-switching**. It checks for matching processes every few seconds and keeps the active profile while its app is running.
 - When no saved app is running, the app disconnects the presence and waits. Use **Stop auto-switching** or **Disconnect** in the tray menu to stop monitoring. The profile editor stays on the app you selected.
