@@ -7,7 +7,6 @@ import kotlinx.serialization.json.*
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStreamWriter
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Connects to Discord's Native IPC using an external Python sidecar (`pypresence_sidecar.py`).
@@ -42,22 +41,24 @@ class NativeIpcRpcServiceImpl : DiscordRpcService {
                 val writer = process.outputStream.writer(Charsets.UTF_8)
                 stdinWriter = writer
 
-                // Background loop to read sidecar responses/logs
+                val handshake = CompletableDeferred<Boolean>()
                 processMonitorJob = scope.launch {
-                    process.inputStream.bufferedReader().use { reader ->
-                        while (isActive && process.isAlive) {
-                            val line = runCatching { reader.readLine() }.getOrNull() ?: break
-                            println("[PySidecar] $line")
-                            
-                            // If the script crashes or reports pypresence is missing
-                            if (line.contains("pypresence import failed")) {
-                                println("[NativeIPC] CRITICAL: pypresence is not installed. Run 'pip install pypresence'")
-                                _isConnected = false
+                    try {
+                        process.inputStream.bufferedReader().useLines { lines ->
+                            lines.forEach { line ->
+                                println("[PySidecar] $line")
+                                if (!handshake.isCompleted) {
+                                    val ok = runCatching {
+                                        json.parseToJsonElement(line).jsonObject["ok"]?.jsonPrimitive?.booleanOrNull
+                                    }.getOrNull()
+                                    if (ok != null) handshake.complete(ok)
+                                }
                             }
                         }
+                    } finally {
+                        handshake.complete(false)
+                        if (sidecarProcess === process) _isConnected = false
                     }
-                    _isConnected = false
-                    println("[NativeIPC] Python sidecar exited.")
                 }
 
                 // Send connect command
@@ -70,18 +71,17 @@ class NativeIpcRpcServiceImpl : DiscordRpcService {
                 writer.write(json.encodeToString(cmd) + "\n")
                 writer.flush()
 
-                // Wait briefly for connection (in reality we'd parse the stdout response synchronously, 
-                // but since it's async we'll just assume connection succeeds and let the monitor catch errors)
-                delay(1500)
-                if (process.isAlive) {
-                    _isConnected = true
-                    true
-                } else {
-                    false
-                }
+                val connected = withTimeoutOrNull(5_000) { handshake.await() } == true && process.isAlive
+                _isConnected = connected
+                if (!connected) disconnect()
+                connected
 
+            } catch (error: CancellationException) {
+                withContext(NonCancellable) { disconnect() }
+                throw error
             } catch (e: Exception) {
                 println("[NativeIPC] Failed to start Python sidecar: ${e.message}")
+                disconnect()
                 false
             }
         }

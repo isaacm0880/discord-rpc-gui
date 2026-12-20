@@ -13,6 +13,7 @@ import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import androidx.compose.ui.unit.DpSize
 import com.discordrpc.gui.state.MainViewModel
+import com.discordrpc.gui.settings.LoginStartup
 import com.discordrpc.gui.rpc.RpcMode
 import com.discordrpc.gui.ui.AppTheme
 import com.discordrpc.gui.ui.MainScreen
@@ -22,18 +23,20 @@ import java.io.IOException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
-fun main() {
+fun main(args: Array<String>) {
+    val startAtLogin = "--autostart" in args
+    if (startAtLogin && !LoginStartup.enabled) return
     val activation = try {
-        WindowActivation.acquire() ?: return
+        WindowActivation.acquire(restoreExisting = !startAtLogin) ?: return
     } catch (error: IOException) {
         System.err.println("Window activation unavailable: ${error.message}")
         null
     }
 
-    activation.use { launchApp(it) }
+    activation.use { launchApp(it, startAtLogin) }
 }
 
-private fun launchApp(activation: WindowActivation?) = application {
+private fun launchApp(activation: WindowActivation?, startAtLogin: Boolean) = application {
     val screenSize = java.awt.Toolkit.getDefaultToolkit().screenSize
     val ratio = if (screenSize.width <= 1920) 0.8 else 0.6
     val w = (screenSize.width * ratio).toInt()
@@ -41,7 +44,7 @@ private fun launchApp(activation: WindowActivation?) = application {
     
     val viewModel = remember { MainViewModel() }
     val state by viewModel.state.collectAsState()
-    var windowVisible by remember { mutableStateOf(true) }
+    var windowVisible by remember { mutableStateOf(!startAtLogin) }
     var quitting by remember { mutableStateOf(false) }
     var restoreRequest by remember { mutableIntStateOf(0) }
     val showWindow = {
@@ -82,6 +85,15 @@ private fun launchApp(activation: WindowActivation?) = application {
         },
         onQuit = quit
     )
+    LaunchedEffect(startAtLogin) {
+        if (startAtLogin) viewModel.connectAtLogin()
+    }
+    LaunchedEffect(trayAvailable, startAtLogin) {
+        if (startAtLogin && !trayAvailable && !windowVisible) {
+            delay(4_000)
+            showWindow()
+        }
+    }
     val closeWindow = {
         if (state.closeToTray && trayAvailable) windowVisible = false else quit()
     }

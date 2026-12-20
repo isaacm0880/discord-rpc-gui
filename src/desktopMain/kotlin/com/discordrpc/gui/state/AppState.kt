@@ -17,6 +17,8 @@ data class AppState(
     val activeThemeId: String = "PlushAmber",
     val customThemeHex: String = "",
 
+    val startOnLogin: Boolean = false,
+    val startupSettingError: String? = null,
     val closeToTray: Boolean = true,
     val autoSwitchProfiles: Boolean = false,
     val autoSwitchArmed: Boolean = false,

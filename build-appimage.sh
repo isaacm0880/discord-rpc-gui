@@ -35,7 +35,7 @@ DESKTOP
 cat > "$appdir/AppRun" <<'APPRUN'
 #!/usr/bin/env bash
 set -euo pipefail
-cd -- "$(dirname -- "$0")"
+cd -- "${APPDIR:-$(dirname -- "$0")}"
 export _JAVA_AWT_WM_NONREPARENTING=1
 exec "$PWD/usr/bin/DiscordRPCGUI" "$@"
 APPRUN
